@@ -7,7 +7,6 @@ public class Player : MonoBehaviour
     public int row;
     public int col;
     public GameStart game;
-    // Start is called before the first frame update
 
     public void Init(int r, int c, GameStart g)
     {
@@ -15,11 +14,7 @@ public class Player : MonoBehaviour
         col = c;
         game = g;
     }
-    // Update is called once per frame
-    void Update()
-    {
-
-    }
+   
 
     public void UpdatePos(int r, int c)
     {
@@ -27,6 +22,5 @@ public class Player : MonoBehaviour
         col = c;
 
     }
-    // Start is called before the first frame update
    
 }

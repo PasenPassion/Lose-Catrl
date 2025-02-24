@@ -4,8 +4,10 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
-public class Ground : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler, IPointerClickHandler,IPointerEnterHandler
+public class Ground : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler, IPointerClickHandler, IPointerEnterHandler
 {
+    //0¿Õ°×1ÆÕÍ¨4ËéÁÑ
+    public int index;
     public int row;
     public int col;
     public GameStart game;
@@ -49,12 +51,13 @@ public class Ground : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHa
 
     public void OnBeginDrag(PointerEventData eventData)
     {
-        if(game.isCopy&&!game.isDrag)
+        if (/*game.isCopy &&*/ !game.isDrag)
         {
+            game.HideShadow();
             game.isDrag = true;
-            var pos= Camera.main.ScreenToWorldPoint(Input.mousePosition);
+            var pos = Camera.main.ScreenToWorldPoint(Input.mousePosition);
             pos.z = 0;
-            game.UpdateDragPos(true, pos,new Vector2Int(row, col));
+            game.UpdateDragPos(true, pos, new Vector2Int(row, col));
         }
     }
 

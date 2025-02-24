@@ -119,7 +119,7 @@ BoxCollider2D:
   m_IsTrigger: 0
   m_UsedByEffector: 0
   m_UsedByComposite: 0
-  m_Offset: {x: 0.00000011920929, y: 0.032441735}
+  m_Offset: {x: -0.060506642, y: 0.10118103}
   m_SpriteTilingProperty:
     border: {x: 0, y: 0, z: 0, w: 0}
     pivot: {x: 0.5, y: 0.5}
@@ -130,7 +130,7 @@ BoxCollider2D:
     adaptiveTiling: 0
   m_AutoTiling: 0
   serializedVersion: 2
-  m_Size: {x: 2.0503414, y: 2.0804236}
+  m_Size: {x: 1.80957, y: 1.8127024}
   m_EdgeRadius: 0
 --- !u!114 &3981545079743113443
 MonoBehaviour:
@@ -144,6 +144,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3f109802c71b3f34d9ba837d8e6a204a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  index: 1
   row: 0
   col: 0
   game: {fileID: 0}
@@ -303,6 +304,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3f109802c71b3f34d9ba837d8e6a204a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  index: 0
   row: 0
   col: 0
   game: {fileID: 0}

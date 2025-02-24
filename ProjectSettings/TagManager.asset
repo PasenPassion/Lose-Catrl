@@ -7,6 +7,7 @@ TagManager:
   - Ground
   - Broke
   - Blank
+  - End
   layers:
   - Default
   - TransparentFX

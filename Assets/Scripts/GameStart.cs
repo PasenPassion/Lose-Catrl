@@ -5,7 +5,7 @@ using UnityEngine;
 using DG.Tweening;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
-using Unity.VisualScripting;
+using UnityEngine.Rendering;
 
 public class Map
 {
@@ -14,6 +14,7 @@ public class Map
     public int[,] data;
     Vector2Int startPos;
     Vector2Int endPos;
+    List<Vector2Int> CtrlPos;
     //终点路径
     public List<Vector2Int> path;
     bool isConnected;
@@ -25,6 +26,7 @@ public class Map
         col = lines[0].Length - 1;
         data = new int[row, col];
         path = new List<Vector2Int>();
+        CtrlPos = new List<Vector2Int>();
         Generate(maptxt);
     }
     //生成地图
@@ -41,13 +43,23 @@ public class Map
                     startPos = new Vector2Int(i, j);
                 else if (data[i, j] == 3)
                     endPos = new Vector2Int(i, j);
+                else if (data[i, j] == 5)
+                    CtrlPos.Add(new Vector2Int(i, j));
             }
         }
+    }
+    public void UpdateStartPos(Vector2Int pos)
+    {
+        //更新起始点的位置(ctrl点)
+        data[startPos.x, startPos.y] = 1;
+        CtrlPos.Remove(pos);
+        data[pos.x, pos.y] = 2;
+        startPos = pos;
     }
     public Vector2Int SetStartPos()
     {
         //设置起始点的位置
-        data[endPos.x, endPos.y] = 3;
+        data[startPos.x, startPos.y] = 2;
         return startPos;
     }
     public Vector2Int SetEndPos()
@@ -55,6 +67,16 @@ public class Map
         //设置终点的位置
         data[endPos.x, endPos.y] = 3;
         return endPos;
+    }
+    public List<Vector2Int> SetCtrlPos()
+    {
+        //设置ctrl地块的位置
+        foreach (var pos in CtrlPos)
+        {
+            data[pos.x, pos.y] = 5;
+        }
+        return CtrlPos;
+
     }
     public List<Vector2Int> GetBrokenPos()
     {
@@ -100,21 +122,23 @@ public class Map
     //判断是否成功连通
     public bool IsConnected()
     {
-        //isConnected = false;
+        isConnected = false;
+        path.Clear();
         visited = new bool[row, col];
         //开始递归
         DFS(startPos);
         if (!isConnected)
+        {
             path.Clear();
+        }
         return isConnected;
     }
     //深度优先搜索（递归）
     public void DFS(Vector2Int currentPos)
     {
-        /*Debug.Log("currentPos:" + currentPos);*/
         visited[currentPos.x, currentPos.y] = true;
         path.Add(currentPos);
-        if (currentPos == endPos)
+        if (currentPos == endPos || CtrlPos.Contains(currentPos))
         {
             isConnected = true;
             path.Add(currentPos);
@@ -133,6 +157,38 @@ public class Map
         }
         if (!isConnected)
             path.Remove(currentPos);
+    }
+    public void SimplifyPath()
+    {
+        //简化路径
+        List<Vector2Int> newPath = new List<Vector2Int>();
+        newPath.Add(path[0]);
+        int lastIndex = 0;
+        while (lastIndex < path.Count - 1)
+        {
+            for (int i = path.Count - 1; i >= 0; i--)
+            {
+                if (CanConnect(path[lastIndex], path[i]))
+                {
+                    newPath.Add(path[i]);
+                    lastIndex = i;
+                    break;
+
+                }
+            }
+        }
+        path = newPath;
+    }
+    bool CanConnect(Vector2Int start, Vector2Int end)
+    {
+        //判断两点是否可以连通
+        int dx = Mathf.Abs(end.x - start.x);
+        int dy = Mathf.Abs(end.y - start.y);
+        if ((dx == 0 && dy == 1) || (dy == 0 && dx == 1))
+        {
+            return true;
+        }
+        return false;
     }
     public List<Vector2Int> GetNeighbors(Vector2Int point)
     {
@@ -196,24 +252,29 @@ public class MapObject
 
 public class GameStart : MonoBehaviour
 {
+    #region 变量声明
     enum role
     {
         Blank,
         Ground,
         Player,
         End,
-        Broke
+        Broke,
+        Ctrl
     }
-    List<int> norGrounds = new List<int>() { 1, 2, 3 };
+    List<int> norGrounds = new List<int>() { 1, 2, 3, 5 };
     public int level;
     public int actTimesTop;
     int actTimes = 0;
     Transform Player;
     Transform End;
+    Dictionary<Vector2Int, GameObject> ctrlkeys;
     public Transform TransitionCircle;
     GameObject key;
     public Text actNum;
     public GameObject dontPaste;
+    public GameObject tuto;
+    int tutoIndex = 0;
 
     TextAsset maptxt;
     Map map;
@@ -226,8 +287,9 @@ public class GameStart : MonoBehaviour
     [Header("移动一格的时间")]
     public float duration;
     //bool playone;
-    //被复制的格子的相对位置
-    List<Vector2Int> selectedGrids;
+    //已经被复制的格子的相对位置
+    //List<Vector2Int> copySelectedGrids;
+    List<Vector2Int> pasteSelectedGrids;
     List<GameObject> copyedGrounds;
     List<GameObject> coveredGrounds;
     List<Vector2Int> brokenPos;
@@ -244,38 +306,53 @@ public class GameStart : MonoBehaviour
     //拖动起始位置
     private Vector2 startPos;
     private Vector2 endPos;
-    //private Vector2 start;
-    //private Vector2 endPos;
     Vector2Int startGrid;
     //只有复制和粘贴两个阶段
     public bool isCopy;
     //拖动选完地块
     public bool selected;
-
-    // Start is called before the first frame update
+    //是否处于自动寻路阶段
+    public bool findPath;
+    #endregion
     void Start()
     {
-        TransitionCircle = GameObject.Find("Transition").transform.GetChild(1);
+        TransitionCircle = FindObjectOfType<Transition>().transform;
         maptxt = Resources.Load<TextAsset>("Map/" + level.ToString());
         map = new Map(maptxt);
         mapObject = new MapObject(map);
+        ctrlkeys = new Dictionary<Vector2Int, GameObject>();
         Generate(map);
         isCopy = true;
-        selectedGrids = new List<Vector2Int>();
+        //copySelectedGrids = new List<Vector2Int>();
+        pasteSelectedGrids = new List<Vector2Int>();
         copyedGrounds = new List<GameObject>();
         coveredGrounds = new List<GameObject>();
         /*SelectedGrids = new List<Vector2Int>();*/
         brokenPos = map.GetBrokenPos();
         key = Resources.Load<GameObject>("Prefabs/key");
-        Instantiate(key);
-        key.transform.GetChild(0).GetComponent<crtl>().NumofCrtl = actTimesTop;
+        key.GetComponent<ctrl>().SetNumOfCtrl(actTimesTop);
+        key = Instantiate(key);
+        actNum = GameObject.Find("ActNum").GetComponent<Text>();
         actNum.text = "剩余次数：" + (actTimesTop - actTimes).ToString();
+        //引导
+        tuto = dontPaste.transform.parent.GetChild(1).gameObject;
+        GameObject levelText = dontPaste.transform.parent.GetChild(0).gameObject;
+        levelText.GetComponent<Text>().text = "Level." + level.ToString();
+
+        if (level == 0)
+        {
+            tuto.SetActive(true);
+            tuto.GetComponent<Text>().text = "拖动选中所需地块，按Ctrl+C消耗次数完成复制";
+        }
     }
 
-    // Update is called once per frame
     void Update()
     {
-        GameOver();
+        if (level == 0 && tutoIndex == 3)
+        {
+            tutoIndex++;
+            tuto.GetComponent<Text>().text = "次数消耗完后，猫猫会自己找小鱼干";
+        }
         //重绘该场景
         if (isGameEnd && !justOne)
         {
@@ -304,17 +381,20 @@ public class GameStart : MonoBehaviour
             });
 
         }
-        if (isCopy)
+        if (!isGameEnd && !isWin)
         {
+            //if (isCopy)
+            //{
             //复制-拖动选中阶段
-
             if (isDrag && haveRect)
             {
+                isCopy = true;
                 if (Input.GetMouseButtonUp(0))
                 {
                     isDrag = false;
                     selected = true;
                 }
+                //绘制矩形
                 Vector2 center = (startPos + endPos) / 2;
                 selectRectangle.transform.position = center;
                 selectRectangle.transform.localScale = new Vector3(scale.x * Mathf.Abs(startPos.x - endPos.x),
@@ -323,21 +403,30 @@ public class GameStart : MonoBehaviour
                     Mathf.Abs(startPos.x - endPos.x), Mathf.Abs(startPos.y - endPos.y));
                 DislaySelected();
             }
-            if (selected)
+            if (selected && isCopy)
             {
+                //取消选中
                 if (Input.GetMouseButtonDown(0))
                 {
+                    isCopy = false;
                     selected = false;
                     Recover();
-                    ClearCopySelected();
+                    //ClearCopySelected();
                     DestroyRect();
                     haveRect = false;
 
                 }
             }
-            if (Input.GetKey(KeyCode.C) && Input.GetKey(KeyCode.LeftControl) && selected)
+            if (Input.GetKey(KeyCode.C) && Input.GetKey(KeyCode.LeftControl) && isCopy && actTimes < actTimesTop && !findPath)
             {
                 Debug.Log("复制");
+                if (level == 0 && tutoIndex == 0)
+                {
+                    tutoIndex++;
+                    tuto.GetComponent<Text>().text =
+                        "点击某个位置，可预览在此处粘贴地块的情形";
+
+                }
                 AudioManager.Instance.PlaySfx("key");
                 selected = false;
                 GetSelectedGrids();
@@ -345,19 +434,29 @@ public class GameStart : MonoBehaviour
                 isCopy = false;
                 haveRect = false;
                 DestroyRect();
+                //消耗次数
+                useActTimes();
             }
-        }
-        else
-        {
+            //}
+            //else
+            //{
             //粘贴-选中阶段
-            if (Input.GetKey(KeyCode.V) && Input.GetKey(KeyCode.LeftControl) && selected)
+            if (Input.GetKey(KeyCode.V) && Input.GetKey(KeyCode.LeftControl) && selected && !isCopy && actTimes < actTimesTop)
             {
+                if (level == 0 && tutoIndex == 2)
+                {
+                    tutoIndex++;
+                    GameObject.Find("TutoUI").SetActive(false);
+
+                }
                 AudioManager.Instance.PlaySfx("key");
                 Debug.Log("粘贴");
                 selected = false;
                 Paste();
-            }
 
+                //消耗次数
+                useActTimes();
+            }
         }
     }
     void GameOver()
@@ -376,6 +475,17 @@ public class GameStart : MonoBehaviour
             {
                 Debug.Log("Win");
                 isWin = true;
+            }
+            else if (map.data[playerPos.x, playerPos.y] == 5)
+            {
+                Player.GetComponent<Animator>().SetTrigger("reset");
+                map.UpdateStartPos(new Vector2Int(playerPos.x, playerPos.y));
+                Destroy(ctrlkeys[new Vector2Int(playerPos.x, playerPos.y)]);
+                //增加行动次数
+                actTimesTop++;
+                actNum.text = "剩余次数：" + (actTimesTop - actTimes).ToString();
+                key.GetComponent<ctrl>().AddCtrl();
+
             }
         }
 
@@ -459,6 +569,14 @@ public class GameStart : MonoBehaviour
                     obj.transform.localPosition = new Vector3(j * interval, -i * interval, 0);
                     End = obj.transform;
                 }
+                else if (map.data[i, j] == 5)
+                {
+                    //终点
+                    GameObject obj = Resources.Load<GameObject>("Prefabs/Ctrl");
+                    obj = Instantiate(obj, mapRoot);
+                    obj.transform.localPosition = new Vector3(j * interval, -i * interval, 0);
+                    ctrlkeys.Add(new Vector2Int(i, j), obj);
+                }
             }
 
         }
@@ -470,7 +588,7 @@ public class GameStart : MonoBehaviour
         if (isStart)
         {
             Recover();
-            ClearCopySelected();
+            //ClearCopySelected();
             DestroyRect();
 
             startPos = pos;
@@ -493,7 +611,7 @@ public class GameStart : MonoBehaviour
     }
     private void DislaySelected()
     {
-        //selectedGrids.Clear();
+        //pasteSelectedGrids.Clear();
         for (int i = 0; i < map.row; i++)
         {
             for (int j = 0; j < map.col; j++)
@@ -527,9 +645,15 @@ public class GameStart : MonoBehaviour
             }
         }
     }
-    //获取选中的格子
+    //确认复制时保存选中的格子
     void GetSelectedGrids()
     {
+        foreach (var ground in copyedGrounds)
+        {
+            Destroy(ground);
+        }
+        copyedGrounds.Clear();
+        pasteSelectedGrids.Clear();
         for (int i = 0; i < map.row; i++)
         {
             for (int j = 0; j < map.col; j++)
@@ -540,32 +664,55 @@ public class GameStart : MonoBehaviour
                     Vector2 screenPos = CurrentGrid.transform.position;
                     if (selectRect.Contains(screenPos))
                     {
+                        //默认为虚影状态
                         GameObject copyedObj;
                         if (map.data[i, j] != 4)
+                        {
                             copyedObj = Instantiate(CurrentGrid, selectedGridRoot);
+                            if (copyedObj.transform.tag == "Ground")
+                            {
+                                Transform copyedTransform = copyedObj.transform.GetChild(1);
+                                var color = copyedTransform.GetComponent<SpriteRenderer>().color;
+                                color.a = 0.5f;
+                                copyedTransform.GetComponent<SpriteRenderer>().color = color;
+                            }
+                            else
+                            {
+                                Transform copyedTransform = copyedObj.transform.GetChild(0);
+                                var color = copyedTransform.GetComponent<SpriteRenderer>().color;
+                                color.a = 0.5f;
+                                copyedTransform.GetComponent<SpriteRenderer>().color = color;
+                            }
+                        }
                         else
                         {
+                            string content = "复制的碎裂地块会变成空白地块";
+                            DisplayTuto(content);
                             CurrentGrid = Resources.Load<GameObject>("Prefabs/blank");
                             copyedObj = Instantiate(CurrentGrid, selectedGridRoot);
+
+                            Transform copyedTransform = copyedObj.transform.GetChild(0);
+                            var color = copyedTransform.GetComponent<SpriteRenderer>().color;
+                            color.a = 0.5f;
+                            copyedTransform.GetComponent<SpriteRenderer>().color = color;
+
                             for (int i2 = 0; i2 < copyedObj.transform.childCount; i2++)
                             {
                                 useInvoke(copyedObj.transform.GetChild(i2).gameObject, "Init", new object[] { i, j, this });
                             }
-
                         }
 
-
                         //以左上角格子为原点，计算相对位置
-                        if (selectedGrids.Count == 0)
+                        if (pasteSelectedGrids.Count == 0)
                         {
                             copyedObj.transform.localPosition = Vector3.zero;
-                            selectedGrids.Add(new Vector2Int(0, 0));
+                            pasteSelectedGrids.Add(new Vector2Int(0, 0));
                             startGrid = new Vector2Int(i, j);
                         }
                         else
                         {
                             copyedObj.transform.localPosition = new Vector3((j - startGrid.y) * interval, -(i - startGrid.x) * interval, 0);
-                            selectedGrids.Add(new Vector2Int(i - startGrid.x, j - startGrid.y));
+                            pasteSelectedGrids.Add(new Vector2Int(i - startGrid.x, j - startGrid.y));
 
                         }
                         copyedObj.SetActive(false);
@@ -580,6 +727,13 @@ public class GameStart : MonoBehaviour
     //获取粘贴位置
     public void GetPasteGrid(Vector2Int pos)
     {
+        if (level == 0 && tutoIndex == 1)
+        {
+            tutoIndex++;
+            tuto.GetComponent<Text>().text =
+                "确认后按Ctrl+V，消耗次数完成粘贴";
+
+        }
         startGrid = pos;
         //恢复上次被覆盖的格子
         foreach (var grid in coveredGrounds)
@@ -589,9 +743,9 @@ public class GameStart : MonoBehaviour
         coveredGrounds.Clear();
         selectedGridRoot.gameObject.SetActive(false);
         //让被覆盖的格子失活并存起来
-        for (int i = 0; i < selectedGrids.Count; i++)
+        for (int i = 0; i < pasteSelectedGrids.Count; i++)
         {
-            Vector2Int point = new Vector2Int(startGrid.x + selectedGrids[i].x, startGrid.y + selectedGrids[i].y);
+            Vector2Int point = new Vector2Int(startGrid.x + pasteSelectedGrids[i].x, startGrid.y + pasteSelectedGrids[i].y);
             if (map.isGrid(point))
             {
                 var currentGrid = mapObject.grounds[point.x, point.y];
@@ -626,25 +780,25 @@ public class GameStart : MonoBehaviour
         //出现虚影
         for (int i = 0; i < copyedGrounds.Count; i++)
         {
-            var currentGrid = copyedGrounds[i].transform;
-            if (currentGrid.tag == "Ground")
-            {
-                var color = copyedGrounds[i].transform.GetChild(1).GetComponent<SpriteRenderer>().color;
-                color.a = 0.5f;
-                copyedGrounds[i].transform.GetChild(1).GetComponent<SpriteRenderer>().color = color;
-            }
-            else if (currentGrid.tag == "Broke" || currentGrid.tag == "Blank")
-            {
-                var color = copyedGrounds[i].transform.GetChild(0).GetComponent<SpriteRenderer>().color;
-                color.a = 0.5f;
-                copyedGrounds[i].transform.GetChild(0).GetComponent<SpriteRenderer>().color = color;
-            }
+            //var currentGrid = copyedGrounds[i].transform;
+            //if (currentGrid.tag == "Ground")
+            //{
+            //    var color = currentGrid.GetChild(1).GetComponent<SpriteRenderer>().color;
+            //    color.a = 0.5f;
+            //    currentGrid.GetChild(1).GetComponent<SpriteRenderer>().color = color;
+            //}
+            //else if (currentGrid.tag == "Broke" || currentGrid.tag == "Blank")
+            //{
+            //    var color = currentGrid.GetChild(0).GetComponent<SpriteRenderer>().color;
+            //    color.a = 0.5f;
+            //    currentGrid.GetChild(0).GetComponent<SpriteRenderer>().color = color;
+            //}
             copyedGrounds[i].SetActive(true);
             //更新格子位置
             for (int i2 = 0; i2 < copyedGrounds[i].transform.childCount; i2++)
             {
                 useInvoke(copyedGrounds[i].transform.GetChild(i2).gameObject, "UpdatePos", new object[]
-                { pos.x + selectedGrids[i].x, pos.y + selectedGrids[i].y });
+                { pos.x + pasteSelectedGrids[i].x, pos.y + pasteSelectedGrids[i].y });
             }
         }
     }
@@ -661,7 +815,9 @@ public class GameStart : MonoBehaviour
         //将虚影实化归到地图根节点下，并更新地图数据
         for (int i = 0; i < copyedGrounds.Count; i++)
         {
-            var currentGrid = copyedGrounds[i].transform;
+            var currentGrid = Instantiate(copyedGrounds[i]).transform;
+            currentGrid.position = copyedGrounds[i].transform.position;
+            //从虚影回归正常状态
             if (currentGrid.tag == "Ground")
             {
                 var color = currentGrid.GetChild(1).GetComponent<SpriteRenderer>().color;
@@ -684,39 +840,54 @@ public class GameStart : MonoBehaviour
                 currentGrid.GetChild(0).GetComponent<SpriteRenderer>().color = color;
             }
             currentGrid.parent = mapRoot;
-            mapObject.grounds[startGrid.x + selectedGrids[i].x, startGrid.y + selectedGrids[i].y] = copyedGrounds[i];
+            mapObject.grounds[startGrid.x + pasteSelectedGrids[i].x, startGrid.y + pasteSelectedGrids[i].y] = currentGrid.gameObject;
             if (currentGrid.tag == "Ground")
-                map.data[startGrid.x + selectedGrids[i].x, startGrid.y + selectedGrids[i].y] = 1;
+                map.data[startGrid.x + pasteSelectedGrids[i].x, startGrid.y + pasteSelectedGrids[i].y] = 1;
             else if (currentGrid.tag == "Broke")
-                map.data[startGrid.x + selectedGrids[i].x, startGrid.y + selectedGrids[i].y] = 4;
+                map.data[startGrid.x + pasteSelectedGrids[i].x, startGrid.y + pasteSelectedGrids[i].y] = 4;
             else if (currentGrid.tag == "Blank")
-                map.data[startGrid.x + selectedGrids[i].x, startGrid.y + selectedGrids[i].y] = 0;
+                map.data[startGrid.x + pasteSelectedGrids[i].x, startGrid.y + pasteSelectedGrids[i].y] = 0;
 
         }
-        copyedGrounds.Clear();
+        //copyedGrounds.Clear();
+        selectedGridRoot.gameObject.SetActive(false);
         //重设起始点和终点的位置
         RevertGround(true, map.SetStartPos());
         RevertGround(true, map.SetEndPos());
+        //重设ctrl键地块位置
+        foreach (var pos in map.SetCtrlPos())
+        {
+            RevertGround(true, pos, false, true);
+        }
+        //重设碎裂地块
         map.SetBrokenPos(brokenPos);
-        //重设硬钉子
         foreach (var pos in brokenPos)
         {
             RevertGround(false, pos);
         }
-        actTimes++;
-        key.transform.GetChild(0).GetComponent<crtl>().NumofCrtl--;
-        var num = key.transform.GetChild(0).GetComponent<crtl>().NumofCrtl;
-        Debug.Log(num);
-        actNum.text = "剩余次数：" + (actTimesTop - actTimes).ToString();
 
-        AutoGetEnd();
+        //AutoGetEnd();
         //切换到复制阶段
-        isCopy = true;
+        //isCopy = true;
+    }
+    //消耗次数
+    void useActTimes()
+    {
+        actTimes++;
+        key.GetComponent<ctrl>().DeleteCtrl();
+        actNum.text = "剩余次数：" + (actTimesTop - actTimes).ToString();
+        if (actTimes == actTimesTop)
+        {
+            AutoGetEnd();
+        }
     }
     void AutoGetEnd()
     {
         if (map.IsConnected())
         {
+            findPath = true;
+            map.SimplifyPath();
+
             var sequence = DOTween.Sequence();
             var scale = Player.localScale;
             //Vector3[] path = new Vector3[map.path.Count];
@@ -774,12 +945,18 @@ public class GameStart : MonoBehaviour
                         brokes = map.GetBrokenPos();
                         foreach (var pos in brokes)
                         {
-                            RevertGround(false, pos);
+                            RevertGround(false, pos, true);
                         }
                     }
-
+                    //游戏结束判定
+                    GameOver();
                 });
             }
+            sequence.OnComplete(() =>
+            {
+                findPath = false;
+            });
+            #region 旧版切换场景
             //sequence.AppendCallback(() =>
             //    {
             //        if (!isGameEnd)
@@ -800,30 +977,53 @@ public class GameStart : MonoBehaviour
             //        TransitionCircle.GetComponent<Transition>().GameOver(Player.position, true, level);
             //    }
             //});
+            #endregion
         }
-        else if (actTimes >= actTimesTop)
+        else
         {
             isGameEnd = true;
         }
     }
-    //清空复制物体
-    void ClearCopySelected()
+    //清空待复制的物体
+    //void ClearCopySelected()
+    //{
+    //    copySelectedGrids.Clear();
+    //    //for (int i = 0; i < copyedGroundsTemp.Count; i++)
+    //    //{
+    //    //    Destroy(copyedGroundsTemp[i]);
+    //    //}
+    //    //copyedGroundsTemp.Clear();
+    //}
+    //隐藏虚影，恢复被覆盖的原地块
+    public void HideShadow()
     {
-        selectedGrids.Clear();
-        for (int i = 0; i < copyedGrounds.Count; i++)
+        foreach (var grid in copyedGrounds)
         {
-            Destroy(copyedGrounds[i]);
+            grid.SetActive(false);
         }
-        copyedGrounds.Clear();
+
+        foreach (var ground in coveredGrounds)
+        {
+            ground.SetActive(true);
+        }
+        coveredGrounds.Clear();
     }
+
     //恢复地图
-    void Recover()
+    public void Recover()
     {
+
         for (int i = 0; i < map.row; i++)
             for (int j = 0; j < map.col; j++)
             {
                 if (map.data[i, j] == 0)
-                    mapObject.grounds[i, j].transform.GetChild(0).GetComponent<SpriteRenderer>().color = new Color(1, 1, 1, 0);
+                {
+                    //todo:待删
+                    if (mapObject.grounds[i, j] != null)
+                        mapObject.grounds[i, j].transform.GetChild(0).GetComponent<SpriteRenderer>().color = new Color(1, 1, 1, 0);
+                    else
+                        Debug.Log(i + " " + j);
+                }
                 else if (norGrounds.Contains(map.data[i, j]))
                 {
                     mapObject.grounds[i, j].transform.GetChild(1).gameObject.SetActive(false);
@@ -837,35 +1037,58 @@ public class GameStart : MonoBehaviour
 
     }
     //恢复某些硬钉子地块（无法被粘贴改变的地块）
-    void RevertGround(bool isNormal, Vector2Int pos)
+    //isNormal:是否是起点和终点地块，false表示是坏地块
+    void RevertGround(bool isNormal, Vector2Int pos, bool isSetBroken = false, bool isCtrl = false)
     {
         var tempObj = mapObject.grounds[pos.x, pos.y];
-        //初始化地块
-        GameObject obj;
-        int type = UnityEngine.Random.Range(1, 5);
-        //int type = 4;
-        if (isNormal)
-        {
-            obj = Resources.Load<GameObject>("Prefabs/ground");
-            obj.transform.GetChild(0).GetComponent<SpriteRenderer>().sprite = Resources.Load<Sprite>("Arts/Ground/" + type.ToString());
-            obj.transform.GetChild(1).GetComponent<SpriteRenderer>().sprite = Resources.Load<Sprite>("Arts/Ground/" + type.ToString() + "选");
-        }
-        else
-        {
-            obj = Resources.Load<GameObject>("Prefabs/broke");
-            obj.transform.GetChild(0).GetComponent<SpriteRenderer>().sprite = Resources.Load<Sprite>("Arts/Ground/" + type.ToString() + "坏");
-        }
-        obj = Instantiate(obj, mapRoot);
-        //obj.transform.GetChild(1).GetComponent<SpriteRenderer>().sprite= Resources.Load<Sprite>("Arts/"+type.ToString());
-        obj.transform.localPosition = new Vector3(pos.y * interval, -pos.x * interval, 0);
-        for (int i2 = 0; i2 < obj.transform.childCount; i2++)
-        {
-            useInvoke(obj.transform.GetChild(i2).gameObject, "Init", new object[] { pos.x, pos.y, this });
-        }
+        int groundIndex = tempObj.transform.GetChild(0).GetComponent<Ground>().index;
 
-        mapObject.grounds[pos.x, pos.y] = obj;
-        if (tempObj != null)
-            Destroy(tempObj);
+        if ((isNormal && groundIndex != 1) || (!isNormal && groundIndex != 4))
+        {
+            //初始化地块
+            GameObject obj;
+            int type = UnityEngine.Random.Range(1, 5);
+            if (isNormal)
+            {
+                string content;
+                if (!isCtrl)
+                {
+                    content = "起点和终点地块不能被空白地块覆盖哦";
+                }
+                else
+                {
+                    content = "Ctrl键地块不能被空白地块覆盖哦";
+                }
+                DisplayTuto(content);
+                obj = Resources.Load<GameObject>("Prefabs/ground");
+                obj.transform.GetChild(0).GetComponent<SpriteRenderer>().sprite = Resources.Load<Sprite>("Arts/Ground/" + type.ToString());
+                obj.transform.GetChild(1).GetComponent<SpriteRenderer>().sprite = Resources.Load<Sprite>("Arts/Ground/" + type.ToString() + "选");
+            }
+            else
+            {
+                if (!isSetBroken)
+                {
+                    string content = "碎裂地块无法被其他地块覆盖哦";
+                    DisplayTuto(content);
+                }
+
+                obj = Resources.Load<GameObject>("Prefabs/broke");
+                obj.transform.GetChild(0).GetComponent<SpriteRenderer>().sprite = Resources.Load<Sprite>("Arts/Ground/" + type.ToString() + "坏");
+            }
+            obj = Instantiate(obj, mapRoot);
+            //obj.transform.GetChild(1).GetComponent<SpriteRenderer>().sprite= Resources.Load<Sprite>("Arts/"+type.ToString());
+            obj.transform.localPosition = new Vector3(pos.y * interval, -pos.x * interval, 0);
+            for (int i2 = 0; i2 < obj.transform.childCount; i2++)
+            {
+                useInvoke(obj.transform.GetChild(i2).gameObject, "Init", new object[] { pos.x, pos.y, this });
+            }
+
+            mapObject.grounds[pos.x, pos.y] = obj;
+            if (tempObj != null)
+            {
+                Destroy(tempObj);
+            }
+        }
     }
     //使用反射调用方法
     public void useInvoke(GameObject obj, string funcName, object[] paras)
@@ -898,8 +1121,19 @@ public class GameStart : MonoBehaviour
         }
         Debug.Log(str);
     }
-    public void RePlay()
+    void DisplayTuto(string content)
     {
-        TransitionCircle.GetComponent<Transition>().GameOver(Player.position, false, level);
+        tuto.SetActive(true);
+        tuto.GetComponent<Text>().text = content;
+        var seq = DOTween.Sequence();
+        seq.AppendInterval(3f);
+        seq.AppendCallback(() =>
+        {
+            tuto.SetActive(false);
+        });
     }
+    //public void RePlay()
+    //{
+    //    TransitionCircle.GetComponent<Transition>().GameOver(Player.position, false, level);
+    //}
 }
